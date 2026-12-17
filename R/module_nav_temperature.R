@@ -66,7 +66,7 @@ module_temp_upload_ui <- function(id) {
           ),
           tags$div(
             class = "clean-print",
-            style = "background-color: #e3f2fd; padding: 15px; border-radius: 5px; margin-top: 15px;",
+            style = "margin-top: 15px;",
             tags$p(style = "margin: 0;",
               icon("info-circle"),
               " This tab handles data from ", tags$strong("loggers that record temperature as the primary metric"),
@@ -104,38 +104,7 @@ module_temp_upload_ui <- function(id) {
           tags$div(
             style = "background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 15px; flex: 1;",
             tags$h4("Metadata File", style = "margin-top: 0;"),
-            tags$p(
-              "The metadata file (", tags$code("logger_manager.csv"), ") describes ",
-              "each logger deployment. It links logger serial numbers to station ",
-              "codes, coordinates, and deployment periods."
-            ),
-            tags$p(style = "font-weight: bold; margin-bottom: 5px;",
-              "Required columns:"
-            ),
-            tags$ul(
-              style = "padding-left: 20px; font-size: 13px;",
-              tags$li(tags$code("site_station_code"), " \u2014 unique station identifier for the location where the logger was installed"),
-              tags$li(tags$code("timestamp_deploy"), " / ", tags$code("timestamp_remove"),
-                      " \u2014 date-time in ", tags$code("MM/DD/YYYY HH:MM"), " format",
-                      " (e.g. ", tags$code("05/15/2025 14:30"), ").",
-                      " Also accepts ", tags$code("YYYY-MM-DD HH:MM"), ".",
-                      " ", tags$code("timestamp_remove"), " may be ", tags$code("NA"),
-                      " for loggers still deployed."),
-              tags$li(tags$code("sn"), " \u2014 logger serial number"),
-              tags$li(tags$code("model"), " \u2014 the model of the data logger (e.g. HOBO_TidbiT)"),
-              tags$li(tags$code("metric"), " \u2014 the primary metric of measurement of the logger, ",
-                      tags$strong("must"), " be ", tags$code("\"watertemp\""), " or ",
-                      tags$code("\"airtemp\""),
-                      " \u2014 this determines how the logger data is classified and processed"),
-              tags$li(tags$code("latitude"), " / ", tags$code("longitude"),
-                      " \u2014 coordinates of the station where the logger was installed in decimal degrees",
-                      " (e.g. ", tags$code("49.2827"), ", ", tags$code("-123.1207"), ")")
-            ),
-            tags$p(style = "font-size: 13px; color: #666;",
-              "Upload your own metadata CSV, or use the pre-loaded sample. ",
-              "The file must contain one row per deployment period per logger."
-            ),
-            tags$p(style = "font-size: 12px; margin-top: 10px;",
+            tags$p(style = "font-size: 13px; margin-bottom: 12px;",
               tags$a(
                 href = "metadata.csv",
                 download = "metadata.csv",
@@ -143,8 +112,51 @@ module_temp_upload_ui <- function(id) {
                 " Download sample metadata",
                 style = "color: #233d4d;"
               )
+            ),
+            tags$button(
+              type = "button", class = "btn btn-default btn-lg btn-block",
+              style = "text-align: left; white-space: normal; margin-bottom: 10px;",
+              `data-toggle` = "collapse",
+              `data-target` = paste0("#", ns("metadata_requirements")),
+              `aria-expanded` = "false",
+              `aria-controls` = ns("metadata_requirements"),
+              icon("chevron-down"), " See file requirements..."
+            ),
+            tags$div(
+              id = ns("metadata_requirements"), class = "collapse",
+                tags$p(
+                  "The metadata file (", tags$code("logger_manager.csv"), ") describes ",
+                  "each logger deployment. It links logger serial numbers to station ",
+                  "codes, coordinates, and deployment periods."
+                ),
+                tags$p(style = "font-weight: bold; margin-bottom: 5px;",
+                  "Required columns:"
+                ),
+                tags$ul(
+                  style = "padding-left: 20px; font-size: 13px;",
+                  tags$li(tags$code("site_station_code"), " \u2014 unique station identifier for the location where the logger was installed"),
+                  tags$li(tags$code("timestamp_deploy"), " / ", tags$code("timestamp_remove"),
+                          " \u2014 date-time in ", tags$code("MM/DD/YYYY HH:MM"), " format",
+                          " (e.g. ", tags$code("05/15/2025 14:30"), ").",
+                          " Also accepts ", tags$code("YYYY-MM-DD HH:MM"), ".",
+                          " ", tags$code("timestamp_remove"), " may be ", tags$code("NA"),
+                          " for loggers still deployed."),
+                  tags$li(tags$code("sn"), " \u2014 logger serial number"),
+                  tags$li(tags$code("model"), " \u2014 the model of the data logger (e.g. HOBO_TidbiT)"),
+                  tags$li(tags$code("metric"), " \u2014 the primary metric of measurement of the logger, ",
+                          tags$strong("must"), " be ", tags$code("\"watertemp\""), " or ",
+                          tags$code("\"airtemp\""),
+                          " \u2014 this determines how the logger data is classified and processed"),
+                  tags$li(tags$code("latitude"), " / ", tags$code("longitude"),
+                          " \u2014 coordinates of the station where the logger was installed in decimal degrees",
+                          " (e.g. ", tags$code("49.2827"), ", ", tags$code("-123.1207"), ")")
+                ),
+                tags$p(style = "font-size: 13px; color: #666;",
+                  "Upload your own metadata CSV, or use the pre-loaded sample. ",
+                  "The file must contain one row per deployment period per logger."
+                )
+              )
             )
-          )
         ),
 
         # ---- Right: Metadata upload + Station locations ----
@@ -207,10 +219,30 @@ module_temp_upload_ui <- function(id) {
       ),
 
       tags$div(
+        style = "margin: 0 15px 15px 15px;",
+        shinyWidgets::radioGroupButtons(
+          inputId = ns("wt_format"),
+          label = NULL,
+          choices = c(
+            "I am working with HOBO U20 & HOBO TidbiT csv files" = "hobo",
+            "I have other csv file formats with water temperature time series" = "custom"
+          ),
+          selected = character(0),
+          justified = TRUE,
+          status = "default",
+          checkIcon = list(yes = icon("check-circle"), no = icon("circle"))
+        )
+      ),
+
+      conditionalPanel(
+        condition = "input.wt_format == 'hobo' || input.wt_format == 'custom'", ns = ns,
+      tags$div(
         style = "display: flex; flex-wrap: wrap; margin: 0 -15px;",
         # ---- Left: Instructions (wide) ----
         tags$div(
           style = "flex: 0 0 66.667%; max-width: 66.667%; padding: 0 15px;",
+          conditionalPanel(
+            condition = "input.wt_format == 'hobo'", ns = ns,
           tags$div(
             style = "background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 15px;",
             tags$h4("How to Import Raw Water Temperature Files", style = "margin-top: 0;"),
@@ -258,6 +290,37 @@ module_temp_upload_ui <- function(id) {
             tags$code("bind_logger_files()"),
             tags$p(style = "font-size: 12px; color: #666; margin-top: 5px;",
                    "Load raw CSVs, match serial numbers to metadata, trim files to deployment period in metadata")
+          )
+          ),
+
+          conditionalPanel(
+            condition = "input.wt_format == 'custom'", ns = ns,
+            tags$div(
+              style = "background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 15px;",
+              tags$h4("Import water temperature from other CSV formats", style = "margin-top: 0;"),
+              tags$p(
+                "Use the import wizard when your files did not come from HOBOware. ",
+                "It asks a few short questions about how the files are organised (stations, columns, date format, units) ",
+                "and binds everything into the standard format used by the rest of the app. ",
+                "Several files for the same station are combined automatically."
+              ),
+              tags$ol(
+                style = "padding-left: 20px; font-size: 13px;",
+                tags$li("Ensure metadata is loaded (above) with ", tags$code("metric = \"watertemp\""), " rows."),
+                tags$li("Click ", tags$strong("Open Import Wizard"), " and answer each step."),
+                tags$li("Review the match to your stations, then click ", tags$strong("Import"), ".")
+              ),
+              import_wizard_ui(ns("wt_wizard")),
+              tags$p(style = "font-size: 12px; margin-top: 12px;",
+                icon("download"), " Download sample custom CSV files:",
+                tags$br(),
+                tags$a(href = "sample_custom_wide.csv", download = "sample_custom_wide.csv", style = "color: #233d4d; font-size: 12px;", "sample_custom_wide.csv"),
+                tags$span(style = "color: #777; font-size: 12px;", " \u2014 wide format, station column, one date-time column"),
+                tags$br(),
+                tags$a(href = "sample_custom_long.csv", download = "sample_custom_long.csv", style = "color: #233d4d; font-size: 12px;", "sample_custom_long.csv"),
+                tags$span(style = "color: #777; font-size: 12px;", " \u2014 long format, separate date/time columns, \u00b0F, 2 header rows")
+              )
+            )
           ),
 
           tags$div(
@@ -289,6 +352,8 @@ module_temp_upload_ui <- function(id) {
               "Upload one or more raw CSV files ",
               "from loggers deployed in water."
             ),
+            conditionalPanel(
+              condition = "input.wt_format == 'hobo'", ns = ns,
             fileInput(ns("wt_raw_files"), NULL,
               accept = ".csv",
               multiple = TRUE,
@@ -309,10 +374,16 @@ module_temp_upload_ui <- function(id) {
               ),
               tags$span(style = "margin-left: 10px; color: #233d4d; font-weight: bold;",
                 "Processing... binding water temp files")
+            )
+            ),
+            conditionalPanel(
+              condition = "input.wt_format == 'custom'", ns = ns,
+              uiOutput(ns("wt_custom_file_status"))
             ),
             uiOutput(ns("wt_bind_summary"))
           )
         )
+      )
       ),
 
       # ================================================================
@@ -327,10 +398,30 @@ module_temp_upload_ui <- function(id) {
       ),
 
       tags$div(
+        style = "margin: 0 15px 15px 15px;",
+        shinyWidgets::radioGroupButtons(
+          inputId = ns("at_format"),
+          label = NULL,
+          choices = c(
+            "I am working with HOBO U20 & HOBO TidbiT csv files" = "hobo",
+            "I have other csv file formats with air temperature time series" = "custom"
+          ),
+          selected = character(0),
+          justified = TRUE,
+          status = "default",
+          checkIcon = list(yes = icon("check-circle"), no = icon("circle"))
+        )
+      ),
+
+      conditionalPanel(
+        condition = "input.at_format == 'hobo' || input.at_format == 'custom'", ns = ns,
+      tags$div(
         style = "display: flex; flex-wrap: wrap; margin: 0 -15px;",
         # ---- Left: Instructions (wide) ----
         tags$div(
           style = "flex: 0 0 66.667%; max-width: 66.667%; padding: 0 15px;",
+          conditionalPanel(
+            condition = "input.at_format == 'hobo'", ns = ns,
           tags$div(
             style = "background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 15px;",
             tags$h4("How to Import Air Temperature Files", style = "margin-top: 0;"),
@@ -385,6 +476,37 @@ module_temp_upload_ui <- function(id) {
             tags$code("bind_logger_files()"),
             tags$p(style = "font-size: 12px; color: #666; margin-top: 5px;",
                    "Load raw CSVs, match serial numbers to metadata, trim files to deployment period in metadata")
+          )
+          ),
+
+          conditionalPanel(
+            condition = "input.at_format == 'custom'", ns = ns,
+            tags$div(
+              style = "background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 15px;",
+              tags$h4("Import air temperature from other CSV formats", style = "margin-top: 0;"),
+              tags$p(
+                "Use the import wizard when your files did not come from HOBOware. ",
+                "It asks a few short questions about how the files are organised (stations, columns, date format, units) ",
+                "and binds everything into the standard format used by the rest of the app. ",
+                "Several files for the same station are combined automatically."
+              ),
+              tags$ol(
+                style = "padding-left: 20px; font-size: 13px;",
+                tags$li("Ensure metadata is loaded (above) with ", tags$code("metric = \"airtemp\""), " rows."),
+                tags$li("Click ", tags$strong("Open Import Wizard"), " and answer each step."),
+                tags$li("Review the match to your stations, then click ", tags$strong("Import"), ".")
+              ),
+              import_wizard_ui(ns("at_wizard")),
+              tags$p(style = "font-size: 12px; margin-top: 12px;",
+                icon("download"), " Download sample custom CSV files:",
+                tags$br(),
+                tags$a(href = "sample_custom_long.csv", download = "sample_custom_long.csv", style = "color: #233d4d; font-size: 12px;", "sample_custom_long.csv"),
+                tags$span(style = "color: #777; font-size: 12px;", " \u2014 long format, separate date/time columns, \u00b0F, 2 header rows"),
+                tags$br(),
+                tags$a(href = "sample_custom_wide.csv", download = "sample_custom_wide.csv", style = "color: #233d4d; font-size: 12px;", "sample_custom_wide.csv"),
+                tags$span(style = "color: #777; font-size: 12px;", " \u2014 wide format, station column, one date-time column")
+              )
+            )
           ),
 
           tags$div(
@@ -416,6 +538,8 @@ module_temp_upload_ui <- function(id) {
               "Upload one or more raw CSV files ",
               "from loggers deployed in air."
             ),
+            conditionalPanel(
+              condition = "input.at_format == 'hobo'", ns = ns,
             fileInput(ns("at_raw_files"), NULL,
               accept = ".csv",
               multiple = TRUE,
@@ -436,10 +560,16 @@ module_temp_upload_ui <- function(id) {
               ),
               tags$span(style = "margin-left: 10px; color: #233d4d; font-weight: bold;",
                 "Processing... binding air temp files")
+            )
+            ),
+            conditionalPanel(
+              condition = "input.at_format == 'custom'", ns = ns,
+              uiOutput(ns("at_custom_file_status"))
             ),
             uiOutput(ns("at_bind_summary"))
           )
         )
+      )
       ),
 
       # ================================================================
@@ -892,7 +1022,9 @@ module_temp_upload_server <- function(id) {
       n_records = 0,
       matched_stations = character(0),
       unmatched_sns = character(0),
-      metadata_stations = character(0)
+      metadata_stations = character(0),
+      source = NA_character_,
+      n_files = 0
     )
 
     # ------ Bind result tracking (air temp) ------
@@ -902,7 +1034,9 @@ module_temp_upload_server <- function(id) {
       n_records = 0,
       matched_stations = character(0),
       unmatched_sns = character(0),
-      metadata_stations = character(0)
+      metadata_stations = character(0),
+      source = NA_character_,
+      n_files = 0
     )
 
     # ------ Bind Water Temp button ------
@@ -954,6 +1088,8 @@ module_temp_upload_server <- function(id) {
         rv_wt_bind_result$matched_stations <- matched
         rv_wt_bind_result$unmatched_sns <- unmatched_in_data
         rv_wt_bind_result$metadata_stations <- meta_wt_stations
+        rv_wt_bind_result$source <- "hobo"
+        rv_wt_bind_result$n_files <- nrow(raw_files)
 
         shinyjs::hide("wt_bind_spinner")
         shinyjs::enable("wt_bind_btn")
@@ -1022,6 +1158,8 @@ module_temp_upload_server <- function(id) {
         rv_at_bind_result$matched_stations <- matched
         rv_at_bind_result$unmatched_sns <- unmatched_in_data
         rv_at_bind_result$metadata_stations <- meta_at_stations
+        rv_at_bind_result$source <- "hobo"
+        rv_at_bind_result$n_files <- nrow(raw_files)
 
         shinyjs::hide("at_bind_spinner")
         shinyjs::enable("at_bind_btn")
@@ -1041,6 +1179,54 @@ module_temp_upload_server <- function(id) {
       })
     })
 
+    # ------ Custom CSV import wizards (non-HOBO formats) ------
+    .store_custom_import <- function(metric, bound_data, report) {
+      metadata <- rv_raw_data$metadata
+      meta_stations <- if (!is.null(metadata)) unique(metadata$site_station_code[
+        tolower(trimws(gsub("\\s+", "", metadata$metric))) == metric]) else character(0)
+      bound_stations <- unique(bound_data$site_station_code)
+      rv <- if (metric == "watertemp") rv_wt_bind_result else rv_at_bind_result
+
+      if (metric == "watertemp") {
+        rv_bound_data$watertemp_bound <- bound_data
+        rv_raw_data$watertemp_data <- as.list(split(bound_data, bound_data$site_station_code))
+      } else {
+        rv_bound_data$airtemp_bound <- bound_data
+        rv_raw_data$airtemp_data <- as.list(split(bound_data, bound_data$site_station_code))
+      }
+
+      rv$success <- TRUE
+      rv$n_stations <- length(bound_stations)
+      rv$n_records <- nrow(bound_data)
+      rv$matched_stations <- intersect(bound_stations, meta_stations)
+      rv$unmatched_sns <- setdiff(bound_stations, meta_stations)
+      rv$metadata_stations <- meta_stations
+      rv$source <- "custom"
+      rv$n_files <- report$n_files %||% length(report$file_names %||% character(0))
+    }
+
+    import_wizard_server("wt_wizard", metric = "watertemp",
+      metadata = reactive(rv_raw_data$metadata),
+      on_import = function(bound_data, report) .store_custom_import("watertemp", bound_data, report))
+
+    import_wizard_server("at_wizard", metric = "airtemp",
+      metadata = reactive(rv_raw_data$metadata),
+      on_import = function(bound_data, report) .store_custom_import("airtemp", bound_data, report))
+
+    .custom_file_status <- function(rv) {
+      if (!isTRUE(rv$success) || !identical(rv$source, "custom")) {
+        return(tags$div(style = "font-size: 13px; color: #777; padding: 10px; border: 1px dashed #ccc; border-radius: 5px; text-align: center;",
+          icon("info-circle"), " No files imported yet. Use the Import Wizard on the left."))
+      }
+      tags$div(
+        style = "font-size: 13px; padding: 10px; background: #fff; border: 1px solid #e0e0e0; border-radius: 5px;",
+        tags$div(tags$strong(sprintf("%d file%s", rv$n_files, if (rv$n_files == 1) "" else "s"))),
+        tags$div(style = "color: #155724;", icon("check-circle"), " Upload complete")
+      )
+    }
+    output$wt_custom_file_status <- renderUI(.custom_file_status(rv_wt_bind_result))
+    output$at_custom_file_status <- renderUI(.custom_file_status(rv_at_bind_result))
+
     # ------ Water temp bind summary display ------
     output$wt_bind_summary <- renderUI({
       if (!rv_wt_bind_result$success) return(NULL)
@@ -1051,10 +1237,13 @@ module_temp_upload_server <- function(id) {
       unmatched <- rv_wt_bind_result$unmatched_sns
       meta_stns <- rv_wt_bind_result$metadata_stations
       missing_from_data <- setdiff(meta_stns, matched)
+      src <- rv_wt_bind_result$source
 
       items <- tagList(
         tags$li(sprintf("Stations loaded: %d", n_stns)),
-        tags$li(sprintf("Total records: %s", n_recs))
+        tags$li(sprintf("Total records: %s", n_recs)),
+        if (!is.na(src)) tags$li(style = "color: #666;",
+          "Source: ", if (identical(src, "custom")) "custom CSV (import wizard)" else "HOBOware export")
       )
 
       if (length(matched) > 0) {
@@ -1111,10 +1300,13 @@ module_temp_upload_server <- function(id) {
       unmatched <- rv_at_bind_result$unmatched_sns
       meta_stns <- rv_at_bind_result$metadata_stations
       missing_from_data <- setdiff(meta_stns, matched)
+      src <- rv_at_bind_result$source
 
       items <- tagList(
         tags$li(sprintf("Stations loaded: %d", n_stns)),
-        tags$li(sprintf("Total records: %s", n_recs))
+        tags$li(sprintf("Total records: %s", n_recs)),
+        if (!is.na(src)) tags$li(style = "color: #666;",
+          "Source: ", if (identical(src, "custom")) "custom CSV (import wizard)" else "HOBOware export")
       )
 
       if (length(matched) > 0) {
@@ -1580,6 +1772,13 @@ module_temp_qc_water_ui <- function(id) {
         tags$div(
           style = "background-color: #fafafa; padding: 15px; border-radius: 5px; margin-bottom: 20px; border: 1px solid #e0e0e0;",
 
+          tags$div(
+            style = "display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;",
+            uiOutput(ns("overlay_badge"), inline = TRUE),
+            actionButton(ns("overlay_open"), "Overlay Series",
+              class = "btn-default btn-sm", icon = icon("layer-group"))
+          ),
+
           uiOutput(ns("station_info")),
 
           tags$div(style = "margin-top: 15px;",
@@ -1720,6 +1919,113 @@ module_temp_qc_water_server <- function(id) {
     qaqc_log        <- reactiveVal(NULL)
     selected_ranges <- reactiveVal(list())
     range_history   <- reactiveVal(list())
+
+    # ---- Air temperature overlay (read-only background series) ----
+    # overlay_choice: NULL or list(source = "airtemp" | "baro", station = "<code>")
+    overlay_choice <- reactiveVal(NULL)
+
+    stations_with_airtemp <- function(df) {
+      if (is.null(df) || nrow(df) == 0 || !"airtemp_C" %in% names(df)) return(character(0))
+      stations <- sort(unique(df$site_station_code))
+      stations[sapply(stations, function(s) any(!is.na(df$airtemp_C[df$site_station_code == s])))]
+    }
+
+    overlay_sources <- reactive({
+      at_st <- stations_with_airtemp(rv_bound_data$airtemp_bound)
+      ba_st <- stations_with_airtemp(rv_bound_data$baro_bound)
+      # paste0() on a zero-length vector still returns one element, so guard each source
+      at_ch <- if (length(at_st)) stats::setNames(paste0("airtemp|", at_st), paste("Air temp logger:", at_st)) else character(0)
+      ba_ch <- if (length(ba_st)) stats::setNames(paste0("baro|", ba_st),    paste("Barometric logger:", ba_st)) else character(0)
+      c(at_ch, ba_ch)
+    })
+
+    overlay_data <- reactive({
+      ch <- overlay_choice()
+      if (is.null(ch)) return(NULL)
+      qc_df    <- if (ch$source == "airtemp") rv_qaqc_data$qc_airtemp else rv_qaqc_data$baro_qaqc
+      bound_df <- if (ch$source == "airtemp") rv_bound_data$airtemp_bound else rv_bound_data$baro_bound
+
+      pick <- function(df, col) {
+        if (is.null(df) || nrow(df) == 0 || !all(c("site_station_code", "timestamp", col) %in% names(df))) return(NULL)
+        d <- df[df$site_station_code == ch$station, c("timestamp", col), drop = FALSE]
+        if (nrow(d) == 0) return(NULL)
+        names(d) <- c("timestamp", "value")
+        d <- d[!is.na(d$value), , drop = FALSE]
+        if (nrow(d) == 0) return(NULL)
+        d[order(d$timestamp), , drop = FALSE]
+      }
+
+      out <- pick(qc_df, "airtemp_C_adj")
+      if (is.null(out)) out <- pick(bound_df, "airtemp_C")
+      out
+    })
+
+    overlay_label <- reactive({
+      ch <- overlay_choice()
+      if (is.null(ch)) return(NULL)
+      paste0(if (ch$source == "airtemp") "Air temp logger: " else "Barometric logger: ", ch$station)
+    })
+
+    observeEvent(input$overlay_open, {
+      srcs <- overlay_sources()
+      if (length(srcs) == 0) {
+        showModal(modalDialog(
+          title = "Overlay Air Temperature Series",
+          tags$p(icon("info-circle"),
+            " No air temperature data is loaded. Import air temperature loggers on the ",
+            tags$strong("Temperature"), " tab, or barometric loggers on the ",
+            tags$strong("Barometric Pressure"), " tab, then return here."),
+          footer = modalButton("Close"),
+          easyClose = TRUE
+        ))
+        return()
+      }
+      ch <- overlay_choice()
+      current <- if (!is.null(ch)) paste0(ch$source, "|", ch$station) else NULL
+      if (is.null(current) || !current %in% srcs) current <- srcs[[1]]
+      showModal(modalDialog(
+        title = "Overlay Air Temperature Series",
+        tags$p(class = "clean-print",
+          "Select an air temperature series to draw behind the water temperature plot. ",
+          "The overlay is for visual comparison only and cannot be edited. ",
+          "QC-adjusted values are used when the air temperature or barometric QC step has been run; otherwise raw values are shown."),
+        selectInput(session$ns("overlay_select"), "Air temperature series:",
+          choices = srcs, selected = current, width = "100%"),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(session$ns("overlay_confirm"), "Overlay",
+            class = "btn-primary", icon = icon("layer-group"))
+        ),
+        easyClose = TRUE
+      ))
+    })
+
+    observeEvent(input$overlay_confirm, {
+      sel <- input$overlay_select
+      req(sel)
+      parts <- strsplit(sel, "|", fixed = TRUE)[[1]]
+      req(length(parts) == 2)
+      overlay_choice(list(source = parts[1], station = parts[2]))
+      removeModal()
+      showNotification(paste("Overlaying air temperature from", parts[2]), type = "message", duration = 3)
+    })
+
+    observeEvent(input$overlay_clear, {
+      overlay_choice(NULL)
+    })
+
+    output$overlay_badge <- renderUI({
+      lbl <- overlay_label()
+      if (is.null(lbl)) return(NULL)
+      has_data <- !is.null(overlay_data())
+      tags$span(
+        style = "display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #233d4d; background: #fff; border: 1px solid #e0e0e0; border-radius: 12px; padding: 3px 10px;",
+        tags$span(style = "display: inline-block; width: 18px; height: 0; border-top: 2px solid #fe7f2d; opacity: 0.6;"),
+        tags$span(paste0("Overlay: ", lbl, if (!has_data) " (no data)" else "")),
+        actionLink(session$ns("overlay_clear"), label = NULL, icon = icon("times"),
+          style = "color: #999; margin-left: 4px;", title = "Remove overlay")
+      )
+    })
 
     output$show_results <- reactive({ !is.null(wt_qc_result()) })
     outputOptions(output, "show_results", suspendWhenHidden = FALSE)
@@ -1871,12 +2177,25 @@ module_temp_qc_water_server <- function(id) {
       req(nrow(data) > 0)
       station <- input$station_select
 
-      p <- plot_ly(data, x = ~timestamp, y = ~watertemp_C,
+      # Air temperature overlay is added first so it renders beneath all water temp traces
+      ov <- overlay_data()
+      p <- plot_ly()
+      if (!is.null(ov) && nrow(ov) > 0) {
+        p <- p %>% add_trace(data = ov, x = ~timestamp, y = ~value,
+              type = "scattergl", mode = "lines",
+              line = list(color = "#fe7f2d", width = 1),
+              opacity = 0.45,
+              name = paste("Air Temp \u2014", overlay_choice()$station),
+              hoverinfo = "skip")
+      }
+
+      p <- p %>%
+        add_trace(data = data, x = ~timestamp, y = ~watertemp_C,
               type = "scattergl", mode = "lines",
               line = list(color = "#736d6d", width = 2),
               name = "Raw Water Temp",
               hovertemplate = "Raw: %{y:.1f} \u00b0C<extra></extra>") %>%
-        add_trace(y = ~watertemp_C_adj, type = "scattergl", mode = "lines",
+        add_trace(data = data, x = ~timestamp, y = ~watertemp_C_adj, type = "scattergl", mode = "lines",
               line = list(color = "#619b8a", width = 2),
               name = "Adjusted Water Temp",
               hovertemplate = "Adj: %{y:.1f} \u00b0C<extra></extra>")
@@ -2018,7 +2337,7 @@ module_temp_qc_water_server <- function(id) {
     output$summary_station_label <- renderUI({
       stn <- input$station_select; req(stn); data <- selected_data(); req(nrow(data) > 0)
       date_range <- paste(format(min(data$timestamp), "%Y-%m-%d"), "to", format(max(data$timestamp), "%Y-%m-%d"))
-      tags$div(style = "background-color: #e0f2f1; padding: 12px; border-radius: 5px; border: 2px solid #233d4d; margin-bottom: 15px;",
+      tags$div(style = "margin-bottom: 15px;",
         tags$p(style = "margin: 0; font-size: 14px;", "Showing summary statistics for station: ",
           tags$strong(stn, style = "color: #233d4d;"),
           tags$span(style = "color: #555; margin-left: 10px;", sprintf("(%s records, %s)", format(nrow(data), big.mark = ","), date_range))))
@@ -2478,7 +2797,7 @@ module_temp_qc_air_server <- function(id) {
     output$summary_station_label <- renderUI({
       stn <- input$station_select; req(stn); data <- selected_data(); req(nrow(data) > 0)
       date_range <- paste(format(min(data$timestamp), "%Y-%m-%d"), "to", format(max(data$timestamp), "%Y-%m-%d"))
-      tags$div(style = "background-color: #e0f2f1; padding: 12px; border-radius: 5px; border: 2px solid #233d4d; margin-bottom: 15px;",
+      tags$div(style = "margin-bottom: 15px;",
         tags$p(style = "margin: 0; font-size: 14px;", "Showing summary statistics for station: ",
           tags$strong(stn, style = "color: #233d4d;"),
           tags$span(style = "color: #555; margin-left: 10px;", sprintf("(%s records, %s)", format(nrow(data), big.mark = ","), date_range))))

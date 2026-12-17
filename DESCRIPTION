@@ -35,4 +35,6 @@ Imports:
     geosphere,
     rlang,
     tibble,
-    leaflet
+    leaflet,
+    httr,
+    jsonlite

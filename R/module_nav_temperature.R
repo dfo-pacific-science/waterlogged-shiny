@@ -14,6 +14,8 @@
 #   2. Snap Timestamps      — align_timestamps() to align to regular grid
 #   3. Add Nearest Baro     — OVERLAY ONLY: add_nearest_baro() for air temp
 #                             comparison — does NOT modify temperature data
+#                             (QC Water Temp can also overlay an ECCC weather
+#                             station picked from a map; see R/utils_eccc.R)
 #   4. QC Air Temperature   — qc_airtemp() + export
 #   5. QC Water Temperature — qc_watertemp() + export
 #
@@ -1921,8 +1923,16 @@ module_temp_qc_water_server <- function(id) {
     range_history   <- reactiveVal(list())
 
     # ---- Air temperature overlay (read-only background series) ----
-    # overlay_choice: NULL or list(source = "airtemp" | "baro", station = "<code>")
+    # overlay_choice: NULL or
+    #   list(source = "airtemp" | "baro", station = "<code>")                      — loaded logger
+    #   list(source = "eccc", station = "<STATION_NAME>", climate_id, interval)   — ECCC weather station
     overlay_choice <- reactiveVal(NULL)
+
+    # ECCC weather-station state (see R/utils_eccc.R)
+    eccc_stations <- reactiveVal(NULL)   # data.frame from eccc_stations_bbox()
+    eccc_selected <- reactiveVal(NULL)   # one row of eccc_stations
+    eccc_series   <- reactiveVal(NULL)   # data.frame(timestamp, value) for the active overlay
+    eccc_cache    <- reactiveVal(list()) # key "climate_id|interval|start|end" -> series
 
     stations_with_airtemp <- function(df) {
       if (is.null(df) || nrow(df) == 0 || !"airtemp_C" %in% names(df)) return(character(0))
@@ -1942,6 +1952,10 @@ module_temp_qc_water_server <- function(id) {
     overlay_data <- reactive({
       ch <- overlay_choice()
       if (is.null(ch)) return(NULL)
+      if (ch$source == "eccc") {
+        s <- eccc_series()
+        return(if (!is.null(s) && nrow(s) > 0) s else NULL)
+      }
       qc_df    <- if (ch$source == "airtemp") rv_qaqc_data$qc_airtemp else rv_qaqc_data$baro_qaqc
       bound_df <- if (ch$source == "airtemp") rv_bound_data$airtemp_bound else rv_bound_data$baro_bound
 
@@ -1963,34 +1977,92 @@ module_temp_qc_water_server <- function(id) {
     overlay_label <- reactive({
       ch <- overlay_choice()
       if (is.null(ch)) return(NULL)
+      if (ch$source == "eccc") return(paste0("ECCC station: ", ch$station, " (", ch$interval, ")"))
       paste0(if (ch$source == "airtemp") "Air temp logger: " else "Barometric logger: ", ch$station)
     })
 
+    # ---- Site location / date range used to centre the ECCC map & fetch window ----
+    # Returns list(lon, lat, code) for the selected water-temp station; falls back to
+    # the centroid of all stations with coordinates; NULL if metadata has none.
+    site_location <- reactive({
+      meta <- rv_raw_data$metadata
+      if (is.null(meta) || nrow(meta) == 0 || !all(c("latitude", "longitude") %in% names(meta))) return(NULL)
+      meta$latitude  <- suppressWarnings(as.numeric(meta$latitude))
+      meta$longitude <- suppressWarnings(as.numeric(meta$longitude))
+      meta <- meta[!is.na(meta$latitude) & !is.na(meta$longitude), , drop = FALSE]
+      if (nrow(meta) == 0) return(NULL)
+      stn <- input$station_select
+      if (!is.null(stn) && "site_station_code" %in% names(meta)) {
+        m <- meta[meta$site_station_code == stn, , drop = FALSE]
+        if ("metric" %in% names(m) && any(m$metric == "watertemp", na.rm = TRUE))
+          m <- m[m$metric == "watertemp", , drop = FALSE]
+        if (nrow(m) > 0) return(list(lon = m$longitude[1], lat = m$latitude[1], code = stn))
+      }
+      list(lon = mean(meta$longitude), lat = mean(meta$latitude), code = NULL)
+    })
+
+    wt_date_range <- reactive({
+      d <- tryCatch(selected_data(), error = function(e) NULL)
+      if (is.null(d) || nrow(d) == 0) return(NULL)
+      range(d$timestamp, na.rm = TRUE)
+    })
+
+    eccc_last_interval <- reactiveVal("hourly")
+
+    # ---- Overlay picker modal (loaded loggers | ECCC weather station) ----
     observeEvent(input$overlay_open, {
       srcs <- overlay_sources()
-      if (length(srcs) == 0) {
-        showModal(modalDialog(
-          title = "Overlay Air Temperature Series",
-          tags$p(icon("info-circle"),
-            " No air temperature data is loaded. Import air temperature loggers on the ",
-            tags$strong("Temperature"), " tab, or barometric loggers on the ",
-            tags$strong("Barometric Pressure"), " tab, then return here."),
-          footer = modalButton("Close"),
-          easyClose = TRUE
-        ))
-        return()
-      }
       ch <- overlay_choice()
-      current <- if (!is.null(ch)) paste0(ch$source, "|", ch$station) else NULL
-      if (is.null(current) || !current %in% srcs) current <- srcs[[1]]
+      current <- if (!is.null(ch) && ch$source != "eccc") paste0(ch$source, "|", ch$station) else NULL
+      if (is.null(current) || !current %in% srcs) current <- if (length(srcs)) srcs[[1]] else NULL
+      start_tab <- if ((!is.null(ch) && ch$source == "eccc") || length(srcs) == 0) "eccc" else "loggers"
+
+      logger_tab <- if (length(srcs) == 0) {
+        tags$div(style = "padding: 15px 0;",
+          tags$p(icon("info-circle"),
+            " No air temperature logger data is loaded. Import air temperature loggers on the ",
+            tags$strong("Temperature"), " tab, or barometric loggers on the ",
+            tags$strong("Barometric Pressure"), " tab — or use the ",
+            tags$strong("ECCC weather station"), " tab to pull a public weather-station record."))
+      } else {
+        tags$div(style = "padding: 15px 0;",
+          tags$p(class = "clean-print",
+            "Select an air temperature series to draw behind the water temperature plot. ",
+            "The overlay is for visual comparison only and cannot be edited. ",
+            "QC-adjusted values are used when the air temperature or barometric QC step has been run; otherwise raw values are shown."),
+          selectInput(session$ns("overlay_select"), "Air temperature series:",
+            choices = srcs, selected = current, width = "100%"))
+      }
+
+      sel <- eccc_selected()
+      eccc_tab <- tags$div(style = "padding: 15px 0;",
+        tags$p(class = "clean-print",
+          "Pull hourly or daily air temperature from an Environment and Climate Change Canada (ECCC) ",
+          "climate station. Click ", tags$strong("Find stations"), " to search around the selected site, ",
+          "then click a station marker on the map. Orange markers have an hourly record; grey markers are daily only."),
+        tags$div(
+          style = "display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 8px;",
+          actionButton(session$ns("eccc_search"), "Find stations near site",
+            class = "btn-default btn-sm", icon = icon("search")),
+          radioButtons(session$ns("eccc_interval"), label = NULL, inline = TRUE,
+            choices = c("Hourly" = "hourly", "Daily mean" = "daily"),
+            selected = eccc_last_interval()),
+          uiOutput(session$ns("eccc_status"), inline = TRUE)
+        ),
+        leafletOutput(session$ns("eccc_map"), height = "400px") %>% withSpinner(),
+        tags$div(style = "margin-top: 10px;", uiOutput(session$ns("eccc_selected_info"))),
+        tags$p(style = "font-size: 11px; color: #777; margin: 8px 0 0 0;",
+          "Data Source: Environment and Climate Change Canada (MSC GeoMet API). ",
+          "Times are local standard time, matching the logger timestamp convention used in this app.")
+      )
+
       showModal(modalDialog(
         title = "Overlay Air Temperature Series",
-        tags$p(class = "clean-print",
-          "Select an air temperature series to draw behind the water temperature plot. ",
-          "The overlay is for visual comparison only and cannot be edited. ",
-          "QC-adjusted values are used when the air temperature or barometric QC step has been run; otherwise raw values are shown."),
-        selectInput(session$ns("overlay_select"), "Air temperature series:",
-          choices = srcs, selected = current, width = "100%"),
+        size = "l",
+        tabsetPanel(id = session$ns("overlay_tabs"), selected = start_tab,
+          tabPanel("Loaded loggers", value = "loggers", logger_tab),
+          tabPanel("ECCC weather station", value = "eccc", eccc_tab)
+        ),
         footer = tagList(
           modalButton("Cancel"),
           actionButton(session$ns("overlay_confirm"), "Overlay",
@@ -2000,7 +2072,211 @@ module_temp_qc_water_server <- function(id) {
       ))
     })
 
+    observeEvent(input$eccc_interval, { eccc_last_interval(input$eccc_interval) })
+
+    # ---- ECCC station search ----
+    run_eccc_search <- function() {
+      loc <- site_location()
+      if (is.null(loc)) {
+        showNotification("No station coordinates found in metadata — cannot search for nearby ECCC stations.",
+          type = "warning", duration = 6)
+        return(invisible(NULL))
+      }
+      withProgress(message = "Searching ECCC climate stations…", value = 0.5, {
+        res <- tryCatch(eccc_stations_bbox(loc$lon, loc$lat, pad_deg = 1.5),
+                        error = function(e) e)
+      })
+      if (inherits(res, "error")) {
+        showNotification(paste("ECCC station search failed:", conditionMessage(res)), type = "error", duration = 8)
+        return(invisible(NULL))
+      }
+      eccc_stations(res)
+      if (nrow(res) == 0) {
+        showNotification("No ECCC climate stations found within ~150 km of the site.", type = "warning", duration = 6)
+      }
+      invisible(res)
+    }
+
+    observeEvent(input$eccc_search, { run_eccc_search() })
+
+    # Auto-search the first time the ECCC tab is shown
+    observeEvent(input$overlay_tabs, {
+      if (identical(input$overlay_tabs, "eccc") && is.null(eccc_stations()) && !is.null(site_location())) {
+        run_eccc_search()
+      }
+    })
+
+    output$eccc_status <- renderUI({
+      st <- eccc_stations()
+      if (is.null(st)) return(tags$span(style = "font-size: 12px; color: #777;", "No search yet."))
+      tags$span(style = "font-size: 12px; color: #555;",
+        sprintf("%d station(s) found, %d with hourly data", nrow(st), sum(st$has_hourly)))
+    })
+
+    output$eccc_map <- renderLeaflet({
+      loc <- site_location()
+      st  <- eccc_stations()
+      sel <- isolate(eccc_selected())
+
+      map <- leaflet() %>%
+        addProviderTiles("Esri.WorldTopoMap", group = "Topo") %>%
+        addProviderTiles("Esri.WorldImagery", group = "Satellite") %>%
+        addLayersControl(baseGroups = c("Topo", "Satellite"),
+                         options = layersControlOptions(collapsed = TRUE))
+
+      if (is.null(loc)) {
+        map <- map %>% setView(lng = -123.5, lat = 52, zoom = 5)
+      } else {
+        map <- map %>%
+          addCircleMarkers(lng = loc$lon, lat = loc$lat, layerId = "__site__",
+            radius = 9, weight = 3, color = "#fff", fillColor = "#619b8a", fillOpacity = 1,
+            label = if (!is.null(loc$code)) paste("Site:", loc$code) else "Site",
+            popup = paste0("<strong>", if (!is.null(loc$code)) loc$code else "Site", "</strong><br>",
+                           "Lat: ", round(loc$lat, 4), "<br>Lon: ", round(loc$lon, 4))) %>%
+          setView(lng = loc$lon, lat = loc$lat, zoom = 8)
+      }
+
+      if (!is.null(st) && nrow(st) > 0) {
+        # Draw hourly-capable stations last so they sit on top of daily-only markers
+        st <- st[order(st$has_hourly, -st$dist_km), , drop = FALSE]
+        fmt_d <- function(x) ifelse(is.na(x), "—", format(x, "%Y-%m-%d"))
+        st$popup <- paste0(
+          "<strong>", st$name, "</strong><br>",
+          "Climate ID: ", st$climate_id, "<br>",
+          "Elevation: ", ifelse(is.na(st$elev), "—", paste0(st$elev, " m")), "<br>",
+          "Distance: ", round(st$dist_km, 1), " km<br>",
+          "Hourly: ", fmt_d(st$hly_first), " to ", fmt_d(st$hly_last), "<br>",
+          "Daily: ", fmt_d(st$dly_first), " to ", fmt_d(st$dly_last), "<br>",
+          "<em>Click marker to select</em>")
+        map <- map %>% addCircleMarkers(
+          data = st, lng = ~lon, lat = ~lat, layerId = ~climate_id,
+          radius = 6, weight = 1.5, color = "#fff",
+          fillColor = ~ifelse(has_hourly, "#fe7f2d", "#9e9e9e"), fillOpacity = 0.85,
+          label = ~name, popup = ~popup, group = "eccc")
+        if (!is.null(loc)) {
+          map <- map %>% fitBounds(
+            lng1 = min(c(st$lon, loc$lon)), lat1 = min(c(st$lat, loc$lat)),
+            lng2 = max(c(st$lon, loc$lon)), lat2 = max(c(st$lat, loc$lat)))
+        }
+        map <- map %>% addLegend(position = "bottomright",
+          colors = c("#619b8a", "#fe7f2d", "#9e9e9e"),
+          labels = c("Your site", "ECCC station (hourly)", "ECCC station (daily only)"),
+          opacity = 0.9)
+      }
+
+      if (!is.null(sel)) {
+        map <- map %>% addCircleMarkers(lng = sel$lon, lat = sel$lat, layerId = "__selected__",
+          radius = 12, weight = 3, color = "#233d4d", fill = FALSE, group = "selected")
+      }
+      map
+    })
+
+    observeEvent(input$eccc_map_marker_click, {
+      click <- input$eccc_map_marker_click
+      st <- eccc_stations()
+      req(click$id, st)
+      if (click$id %in% c("__site__", "__selected__")) return()
+      row <- st[st$climate_id == click$id, , drop = FALSE]
+      req(nrow(row) == 1)
+      eccc_selected(row)
+      # Default the interval to what the station can actually provide
+      if (!row$has_hourly && identical(input$eccc_interval, "hourly")) {
+        updateRadioButtons(session, "eccc_interval", selected = "daily")
+      }
+      leafletProxy("eccc_map", session) %>%
+        removeMarker("__selected__") %>%
+        addCircleMarkers(lng = row$lon, lat = row$lat, layerId = "__selected__",
+          radius = 12, weight = 3, color = "#233d4d", fill = FALSE, group = "selected")
+    })
+
+    output$eccc_selected_info <- renderUI({
+      sel <- eccc_selected()
+      if (is.null(sel)) {
+        return(tags$div(style = "font-size: 13px; color: #777; padding: 8px; border: 1px dashed #ccc; border-radius: 4px;",
+          icon("hand-pointer"), " Click a station marker on the map to select it."))
+      }
+      interval <- input$eccc_interval %||% "hourly"
+      first <- if (interval == "hourly") sel$hly_first else sel$dly_first
+      last  <- if (interval == "hourly") sel$hly_last  else sel$dly_last
+      rng <- wt_date_range()
+
+      coverage <- if (is.na(first) || is.na(last)) {
+        tags$span(style = "color: #a94442;", icon("exclamation-triangle"),
+          sprintf(" This station has no %s record.", interval))
+      } else if (!is.null(rng)) {
+        if (first <= rng[1] && last >= rng[2]) {
+          tags$span(style = "color: #3c763d;", icon("check-circle"), " Record covers the full water-temperature period.")
+        } else if (last < rng[1] || first > rng[2]) {
+          tags$span(style = "color: #a94442;", icon("exclamation-triangle"), " Record does not overlap the water-temperature period.")
+        } else {
+          tags$span(style = "color: #8a6d3b;", icon("exclamation-circle"), " Record only partially overlaps the water-temperature period.")
+        }
+      } else NULL
+
+      fmt_d <- function(x) if (is.na(x)) "—" else format(x, "%Y-%m-%d")
+      tags$div(style = "font-size: 13px; padding: 10px; background: #f7f7f7; border: 1px solid #e0e0e0; border-radius: 4px;",
+        tags$div(tags$strong(sel$name), sprintf(" (Climate ID %s, %s)", sel$climate_id, sel$prov)),
+        tags$div(style = "color: #555;",
+          sprintf("%.1f km from site", sel$dist_km),
+          if (!is.na(sel$elev)) sprintf(" • %s m elevation", sel$elev),
+          sprintf(" • %s record: %s to %s", tools::toTitleCase(interval), fmt_d(first), fmt_d(last))),
+        if (!is.null(rng)) tags$div(style = "color: #555;",
+          sprintf("Water-temperature period: %s to %s", format(rng[1], "%Y-%m-%d"), format(rng[2], "%Y-%m-%d"))),
+        if (!is.null(coverage)) tags$div(style = "margin-top: 4px;", coverage)
+      )
+    })
+
+    # ---- Confirm: logger overlay or ECCC fetch ----
     observeEvent(input$overlay_confirm, {
+      if (identical(input$overlay_tabs, "eccc")) {
+        sel <- eccc_selected()
+        if (is.null(sel)) {
+          showNotification("Select an ECCC station on the map first.", type = "warning", duration = 4)
+          return()
+        }
+        interval <- input$eccc_interval %||% "hourly"
+        rng <- wt_date_range()
+        if (is.null(rng)) {
+          showNotification("Run water temperature QC first so the date range is known.", type = "warning", duration = 5)
+          return()
+        }
+        start <- as.Date(rng[1], tz = "UTC") - 1
+        end   <- as.Date(rng[2], tz = "UTC") + 1
+        key <- paste(sel$climate_id, interval, start, end, sep = "|")
+
+        cache <- eccc_cache()
+        series <- cache[[key]]
+        if (is.null(series)) {
+          series <- withProgress(message = sprintf("Fetching %s data from ECCC…", interval), value = 0.1, {
+            tryCatch(
+              eccc_fetch_temp(sel$climate_id, start, end, interval = interval,
+                progress = function(i, n) incProgress(0.2, detail = sprintf("page %d, %s rows", i, format(n, big.mark = ",")))),
+              error = function(e) e)
+          })
+          if (inherits(series, "error")) {
+            showNotification(paste("ECCC download failed:", conditionMessage(series)), type = "error", duration = 8)
+            return()
+          }
+          cache[[key]] <- series
+          eccc_cache(cache)
+        }
+
+        if (nrow(series) == 0) {
+          other <- if (interval == "hourly") "Daily mean" else "Hourly"
+          showNotification(sprintf("No %s temperature data for %s in this period. Try '%s' or another station.",
+            interval, sel$name, other), type = "warning", duration = 7)
+          return()
+        }
+
+        eccc_series(series)
+        overlay_choice(list(source = "eccc", station = sel$name,
+                            climate_id = sel$climate_id, interval = interval))
+        removeModal()
+        showNotification(sprintf("Overlaying %s air temperature from ECCC station %s (%s records)",
+          interval, sel$name, format(nrow(series), big.mark = ",")), type = "message", duration = 4)
+        return()
+      }
+
       sel <- input$overlay_select
       req(sel)
       parts <- strsplit(sel, "|", fixed = TRUE)[[1]]
@@ -2012,6 +2288,7 @@ module_temp_qc_water_server <- function(id) {
 
     observeEvent(input$overlay_clear, {
       overlay_choice(NULL)
+      eccc_series(NULL)
     })
 
     output$overlay_badge <- renderUI({
@@ -2181,12 +2458,16 @@ module_temp_qc_water_server <- function(id) {
       ov <- overlay_data()
       p <- plot_ly()
       if (!is.null(ov) && nrow(ov) > 0) {
+        oc <- overlay_choice()
+        is_eccc <- identical(oc$source, "eccc")
         p <- p %>% add_trace(data = ov, x = ~timestamp, y = ~value,
               type = "scattergl", mode = "lines",
               line = list(color = "#fe7f2d", width = 1),
               opacity = 0.45,
-              name = paste("Air Temp \u2014", overlay_choice()$station),
-              hoverinfo = "skip")
+              name = if (is_eccc) paste0("ECCC Air Temp \u2014 ", oc$station, " (", oc$interval, ")")
+                     else paste("Air Temp \u2014", oc$station),
+              hovertemplate = if (is_eccc) "ECCC air: %{y:.1f} \u00b0C<extra></extra>" else NULL,
+              hoverinfo = if (is_eccc) NULL else "skip")
       }
 
       p <- p %>%

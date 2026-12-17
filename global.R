@@ -11,6 +11,8 @@ library(stringr) # For various text manipulation
 library(DT) # JS DataTables
 library(plotly) # Plotly for interactive plots
 library(leaflet) # For interactive maps
+# httr and jsonlite (ECCC weather API, R/utils_eccc.R) are used fully namespaced (httr::, jsonlite::)
+# and listed in DESCRIPTION Imports; they are not attached to avoid masking purrr::flatten.
 library(lubridate) # date handling
 
 # Robust timestamp parser: handles diverse formats including ISO 8601 ("2023-10-19 13:00:00"),
